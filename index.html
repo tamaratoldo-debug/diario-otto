@@ -315,6 +315,7 @@ const isMedActiveOnDate = (med, t)=>{
   if(med.tipo==='continuo'){
     if(med.dataInicio && t<med.dataInicio) return false;
     if(med.pausadoDesde && t>=med.pausadoDesde) return false;
+    if((med.pausas||[]).some(p=> t>=p.de && t<=p.ate)) return false;
     return true;
   }
   if(med.dataInicio && t<med.dataInicio) return false;
@@ -2876,7 +2877,7 @@ function openMedManager(onDone, jumpToId, startAdding){
       dose: draft.tipo==='sob-demanda' ? draft.dose.trim() : '',
       horarios: (draft.tipo==='continuo'||draft.tipo==='pontual') ? draft.horarios.map(h=>({...h})) : [],
       pausadoDesde: (draft.tipo==='continuo'||draft.tipo==='pontual') ? (draft.pausadoDesde||'') : '',
-      pausas: draft.tipo==='pontual' ? (draft.pausas||[]).map(p=>({...p})) : [],
+      pausas: (draft.tipo==='continuo'||draft.tipo==='pontual') ? (draft.pausas||[]).map(p=>({...p})) : [],
       encerradoEm: draft.encerradoEm||''
     };
     list = list.map(m=> m.id===editingId ? { ...m, ...payload } : m);
@@ -2952,9 +2953,9 @@ function openMedManager(onDone, jumpToId, startAdding){
       if(draft.pausadoDesde){
         const hoje = todayStr();
         const dias = daysBetween(draft.pausadoDesde, hoje);
-        if(draft.tipo==='pontual' && dias>0){
+        if(dias>0){
           draft.pausas = [...(draft.pausas||[]), {de:draft.pausadoDesde, ate:shiftDateStr(hoje,-1)}];
-          if(draft.dataFim) draft.dataFim = shiftDateStr(draft.dataFim, dias);
+          if(draft.tipo==='pontual' && draft.dataFim) draft.dataFim = shiftDateStr(draft.dataFim, dias);
         }
         draft.pausadoDesde = '';
       } else {
