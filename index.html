@@ -1435,7 +1435,7 @@ function openEntryModal(category, editId){
     }
     if(category==='remedio'){
       if(quickPick){
-        const onDemand = meds.filter(m=> m.tipo==='sob-demanda').sort(sortMedsByName);
+        const onDemand = meds.filter(m=> m.tipo==='sob-demanda' && !m.encerradoEm).sort(sortMedsByName);
         const scheduled = meds.filter(m=> m.tipo!=='sob-demanda' && !(m.tipo==='pontual' && m.dataFim && m.dataFim < todayStr())).sort(sortMedsByName);
         const cardHtml = m=>{
           if(medQuickTimePick===m.id){
@@ -1469,7 +1469,7 @@ function openEntryModal(category, editId){
           </div>`;
         };
         h += `<div class="field">
-          <button type="button" class="link-btn" id="openMedMgr" style="color:${cat.hex}; margin-bottom:12px">+ Gerenciar remédios</button>
+          <button type="button" class="link-btn" id="openMedMgr" style="color:${cat.hex}; margin-bottom:12px">Remédios</button>
           ${onDemand.length? `<div class="pickgrid" id="medPickOnDemand" style="justify-content:flex-start; ${scheduled.length?'margin-bottom:16px':''}">${onDemand.map(cardHtml).join('')}</div>` : ''}
           ${meds.length===0? '<span class="hint">Nenhum remédio cadastrado ainda.</span>' : ''}
           ${meds.length>0 && onDemand.length===0? '<span class="hint">Nenhum remédio sob demanda cadastrado.</span>' : ''}
@@ -1488,7 +1488,7 @@ function openEntryModal(category, editId){
               ${sub?`<div class="mp-sub">${sub}</div>`:''}
             </button>`;
           }).join('') || '<span class="hint">Nenhum remédio cadastrado ainda.</span>'}</div>
-          <button type="button" class="link-btn" id="openMedMgr" style="color:${cat.hex}; margin-top:8px">+ Gerenciar remédios</button>
+          <button type="button" class="link-btn" id="openMedMgr" style="color:${cat.hex}; margin-top:8px">Remédios</button>
         </div>`;
       }
     }
@@ -2731,42 +2731,63 @@ function openMedManager(onDone, jumpToId, startAdding){
   let submitting = false;
   let confirmingEncerrar = false;
   let isNewDraft = false;
+  let viewingId = null;
+  let showEncerrados = false;
 
   if(jumpToId){
-    const m = list.find(x=>x.id===jumpToId);
-    if(m){
-      editingId = m.id;
-      adding = true;
-      isNewDraft = false;
-      draft = { name:m.name, tipo:m.tipo, dataInicio:m.dataInicio||todayStr(), dataFim:m.dataFim||'', dose:m.dose||'', horarios:(m.horarios||[]).map(h=>({...h})), pausadoDesde:m.pausadoDesde||'', pausas:(m.pausas||[]).map(p=>({...p})), encerradoEm:m.encerradoEm||'' };
-    }
+    if(list.some(x=>x.id===jumpToId)) viewingId = jumpToId;
   } else if(startAdding){
     adding = true;
   }
 
+  function medEstado(m){
+    if(m.encerradoEm) return 'encerrado';
+    if(m.pausadoDesde) return 'pausado';
+    if(m.tipo==='pontual' && m.dataFim && m.dataFim < todayStr()) return 'encerrado';
+    return 'uso';
+  }
+  function medEstadoLabel(m){
+    const e = medEstado(m);
+    if(e==='pausado') return `Pausado desde ${fmtDateShort(m.pausadoDesde)}`;
+    if(e==='encerrado') return m.encerradoEm ? `Encerrado em ${fmtDateShort(m.encerradoEm)}` : `Terminou em ${fmtDateShort(m.dataFim)}`;
+    return 'Em uso';
+  }
+  function medTipoLabel(m){ return m.tipo==='continuo' ? 'Contínuo' : m.tipo==='pontual' ? 'Pontual' : 'Sob demanda'; }
+  function medHorariosLabel(m){
+    if(m.tipo==='sob-demanda') return m.dose ? esc(m.dose) : '';
+    return (m.horarios&&m.horarios.length) ? m.horarios.map(h=> `${h.time||'Sem horário'}${h.dose?' ('+esc(h.dose)+')':''}`).join(', ') : (m.dose ? esc(m.dose) : '');
+  }
   function medSubLabel(m){
-    if(m.tipo==='sob-demanda') return 'Sob demanda' + (m.dose?' · '+esc(m.dose):'');
-    const horarios = (m.horarios&&m.horarios.length) ? m.horarios.map(h=> `${h.time||'Sem horário'}${h.dose?' ('+esc(h.dose)+')':''}`).join(', ') : (m.dose ? esc(m.dose) : '');
-    if(m.tipo==='continuo' && m.encerradoEm) return `Contínuo · Encerrado em ${fmtDateShort(m.encerradoEm)}`;
-    if(m.tipo==='continuo' && m.pausadoDesde) return `Contínuo · Pausado desde ${fmtDateShort(m.pausadoDesde)}${horarios?' · '+horarios:''}`;
-    if(m.tipo==='pontual' && m.pausadoDesde) return `Pontual · Pausado desde ${fmtDateShort(m.pausadoDesde)}${horarios?' · '+horarios:''}`;
-    return `${m.tipo==='continuo'?'Contínuo':`Pontual · ${fmtDateShort(m.dataInicio)} a ${fmtDateShort(m.dataFim)}`}${horarios?' · '+horarios:''}`;
+    const e = medEstado(m);
+    const parts = [medTipoLabel(m)];
+    if(e==='pausado') parts.push(`desde ${fmtDateShort(m.pausadoDesde)}`);
+    else if(e==='encerrado') parts.push(m.encerradoEm ? `encerrado em ${fmtDateShort(m.encerradoEm)}` : `terminou em ${fmtDateShort(m.dataFim)}`);
+    else if(m.tipo==='pontual') parts.push(`${fmtDateShort(m.dataInicio)} a ${fmtDateShort(m.dataFim)}`);
+    const h = medHorariosLabel(m);
+    if(h && e!=='encerrado') parts.push(h);
+    return parts.join(' · ');
   }
 
   function render(){
     submitting = false;
-    const scheduled = list.filter(m=> m.tipo!=='sob-demanda').sort(sortMedsByName);
-    const onDemand = list.filter(m=> m.tipo==='sob-demanda').sort(sortMedsByName);
-    const itemHtml = m=> `<div class="manager-item" data-open="${m.id}" style="cursor:pointer; ${(m.pausadoDesde||m.encerradoEm)?'opacity:.55':''}"><div><div class="name">${esc(m.name)}</div><div class="sub">${medSubLabel(m)}</div></div><button class="del-btn" data-id="${m.id}">${icon('trash',14,'var(--ink-muted)')}</button></div>`;
+    const hex = CATEGORIES.remedio.hex;
+    const sorted = list.filter(m=> (m.name||'').trim()).sort(sortMedsByName);
+    const emUso = sorted.filter(m=> medEstado(m)==='uso');
+    const pausados = sorted.filter(m=> medEstado(m)==='pausado');
+    const encerrados = sorted.filter(m=> medEstado(m)==='encerrado');
+    const itemHtml = m=> `<div class="manager-item" data-open="${m.id}" style="cursor:pointer"><div><div class="name">${esc(m.name)}</div><div class="sub">${medSubLabel(m)}</div></div>${icon('chevronRight',16,'var(--ink-muted)')}</div>`;
+    const secHead = t=> `<div class="hint" style="font-weight:600; margin:14px 0 6px">${t}</div>`;
     host.innerHTML = `<div class="overlay" id="ovMed">
       <div class="sheet">
-        <div class="sheet-head"><div class="sheet-title">${icon('pill',17,CATEGORIES.remedio.hex)}<span>Remédios atuais</span></div><div style="display:flex; gap:6px"><span id="medHeadDelSlot"></span><button class="icon-btn" id="closeMed">${icon('x',18)}</button></div></div>
+        <div class="sheet-head"><div class="sheet-title">${icon('pill',17,hex)}<span>Remédios</span></div><div style="display:flex; gap:6px"><span id="medHeadDelSlot"></span><button class="icon-btn" id="closeMed">${icon('x',18)}</button></div></div>
         <div class="sheet-body">
           <div id="addArea"></div>
-          <div id="medList" style="${adding?'display:none':''}">
-            ${scheduled.length? `<div class="hint" style="font-weight:600; margin:10px 0 6px">Horário fixo</div>${scheduled.map(itemHtml).join('')}` : ''}
-            ${onDemand.length? `<div class="hint" style="font-weight:600; margin:14px 0 6px">Sob demanda</div>${onDemand.map(itemHtml).join('')}` : ''}
-            ${list.length===0 && !adding? '<div class="hint" style="text-align:center; padding:16px 0">Nada cadastrado ainda.</div>' : ''}
+          <div id="medList" style="${(adding||viewingId)?'display:none':''}">
+            <button type="button" class="link-btn" id="startAdd" style="color:${hex}; margin-bottom:4px">+ Novo remédio</button>
+            ${emUso.length? secHead('Em uso') + emUso.map(itemHtml).join('') : ''}
+            ${pausados.length? secHead('Pausados') + pausados.map(itemHtml).join('') : ''}
+            ${encerrados.length? `<button type="button" id="toggleEnc" style="display:flex; align-items:center; gap:4px; background:none; border:none; padding:0; margin:14px 0 6px; font-family:inherit; font-size:.72rem; font-weight:600; color:var(--ink-muted); cursor:pointer"><span id="encChevron" style="display:flex">${icon(showEncerrados?'chevronDown':'chevronRight',13,'var(--ink-muted)')}</span>Encerrados (${encerrados.length})</button><div id="encList" style="${showEncerrados?'':'display:none'}">${encerrados.map(itemHtml).join('')}</div>` : ''}
+            ${sorted.length===0? '<div class="hint" style="text-align:center; padding:16px 0">Nada cadastrado ainda.</div>' : ''}
           </div>
         </div>
         <div class="sheet-foot"><button class="btn-primary" id="doneMedBtn">Pronto</button></div>
@@ -2775,23 +2796,97 @@ function openMedManager(onDone, jumpToId, startAdding){
     document.getElementById('ovMed').addEventListener('click', e=>{ if(e.target.id==='ovMed') finish(); });
     document.getElementById('doneMedBtn').addEventListener('click', finish);
     document.getElementById('closeMed').addEventListener('click', finish);
-    document.querySelectorAll('#medList .del-btn').forEach(b=> b.addEventListener('click', (ev)=>{
-      ev.stopPropagation();
-      askDeleteMed(b.dataset.id);
-    }));
+    document.getElementById('startAdd').addEventListener('click', ()=>{
+      adding=true; editingId=null; isNewDraft=false; viewingId=null; confirmingEncerrar=false;
+      draft={name:'', tipo:'continuo', dataInicio:todayStr(), dataFim:'', dose:'', horarios:[], pausadoDesde:'', pausas:[], encerradoEm:''};
+      syncMedListVisibility(); renderAddArea();
+    });
+    const toggleEnc = document.getElementById('toggleEnc');
+    if(toggleEnc) toggleEnc.addEventListener('click', ()=>{
+      showEncerrados = !showEncerrados;
+      document.getElementById('encList').style.display = showEncerrados ? '' : 'none';
+      document.getElementById('encChevron').innerHTML = icon(showEncerrados?'chevronDown':'chevronRight',13,'var(--ink-muted)');
+    });
     document.querySelectorAll('#medList .manager-item').forEach(row=> row.addEventListener('click', ()=>{
-      const m = list.find(x=>x.id===row.dataset.open);
-      if(!m) return;
-      editingId = m.id;
-      adding = true;
-      isNewDraft = false;
+      viewingId = row.dataset.open;
       confirmingEncerrar = false;
-      draft = { name:m.name, tipo:m.tipo, dataInicio:m.dataInicio||todayStr(), dataFim:m.dataFim||'', dose:m.dose||'', horarios:(m.horarios||[]).map(h=>({...h})), pausadoDesde:m.pausadoDesde||'', pausas:(m.pausas||[]).map(p=>({...p})), encerradoEm:m.encerradoEm||'' };
       syncMedListVisibility();
       renderAddArea();
-      document.getElementById('addArea').scrollIntoView({behavior:'smooth', block:'center'});
     }));
     renderAddArea();
+  }
+
+  function updateMed(id, patch){
+    list = list.map(m=> m.id===id ? { ...m, ...patch } : m);
+    meds = list; persistMeds(); renderTimeline();
+  }
+
+  function renderFicha(area){
+    const m = list.find(x=> x.id===viewingId);
+    if(!m){ viewingId=null; render(); return; }
+    const hex = CATEGORIES.remedio.hex;
+    const e = medEstado(m);
+    const agendado = m.tipo!=='sob-demanda';
+    const row = (l,v)=> v? `<div style="display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-top:1px solid #EEE9DE; font-size:.85rem"><span style="color:var(--ink-muted)">${l}</span><span style="text-align:right">${v}</span></div>` : '';
+    const actBtn = (id,label,ic)=> `<button type="button" id="${id}" style="flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:11px 6px; font-size:.82rem; font-weight:600; border-radius:10px; border:none; background:#F1EEE6; color:var(--ink); cursor:pointer; font-family:inherit">${ic||''}${label}</button>`;
+    area.innerHTML = `<div class="add-form">
+      <button type="button" id="backToList" style="background:none; border:none; padding:0; font-family:inherit; font-size:.82rem; color:var(--ink-muted); cursor:pointer">‹ Remédios</button>
+      <div style="font-size:1.15rem; font-weight:600; margin:12px 0 2px">${esc(m.name)}</div>
+      <div style="font-size:.8rem; font-weight:600; color:${e==='uso'?hex:'var(--ink-muted)'}; margin-bottom:12px">${medEstadoLabel(m)}</div>
+      ${row('Tipo', medTipoLabel(m))}
+      ${agendado? row('Início', fmtDateDMY(m.dataInicio)) : ''}
+      ${m.tipo==='pontual'? row('Fim', fmtDateDMY(m.dataFim)) : ''}
+      ${row(agendado?'Horários':'Dose', medHorariosLabel(m))}
+      <div style="display:flex; gap:8px; margin-top:14px">
+        ${actBtn('fichaEditBtn','Editar',icon('pencil',13))}
+        ${(agendado && e!=='encerrado')? actBtn('togglePauseBtn', m.pausadoDesde?'Retomar':'Pausar', icon(m.pausadoDesde?'play':'pause',13)) : ''}
+        ${e!=='encerrado'? actBtn('encerrarMedBtn','Encerrar') : ''}
+      </div>
+      ${confirmingEncerrar? `
+        <div style="background:#F1EEE6; border-radius:10px; padding:10px 12px; margin-top:10px; display:flex; flex-direction:column; gap:8px">
+          <span style="font-size:.82rem; color:var(--ink)">Isso encerra "${esc(m.name)}" hoje. Pra retomar depois, você cadastra ele de novo. Confirmar?</span>
+          <div style="display:flex; gap:8px">
+            <button type="button" class="btn-secondary" id="cancelEncerrarBtn" style="flex:1">Cancelar</button>
+            <button type="button" style="flex:1; background:var(--ink); color:#fff; border:none; border-radius:10px; padding:11px; font-family:inherit; font-size:.85rem; font-weight:600; cursor:pointer" id="confirmEncerrarBtn">Encerrar</button>
+          </div>
+        </div>` : ''}
+    </div>`;
+    document.getElementById('backToList').addEventListener('click', ()=>{ viewingId=null; confirmingEncerrar=false; render(); });
+    document.getElementById('fichaEditBtn').addEventListener('click', ()=>{
+      editingId = m.id; adding = true; isNewDraft = false; confirmingEncerrar = false;
+      draft = { name:m.name, tipo:m.tipo, dataInicio:m.dataInicio||todayStr(), dataFim:m.dataFim||'', dose:m.dose||'', horarios:(m.horarios||[]).map(h=>({...h})), pausadoDesde:m.pausadoDesde||'', pausas:(m.pausas||[]).map(p=>({...p})), encerradoEm:m.encerradoEm||'' };
+      renderAddArea();
+    });
+    const togglePauseBtn = document.getElementById('togglePauseBtn');
+    if(togglePauseBtn) togglePauseBtn.addEventListener('click', ()=>{
+      if(m.pausadoDesde){
+        const hoje = todayStr();
+        const dias = daysBetween(m.pausadoDesde, hoje);
+        const patch = { pausadoDesde:'' };
+        if(dias>0){
+          patch.pausas = [...(m.pausas||[]), {de:m.pausadoDesde, ate:shiftDateStr(hoje,-1)}];
+          if(m.tipo==='pontual' && m.dataFim) patch.dataFim = shiftDateStr(m.dataFim, dias);
+        }
+        updateMed(m.id, patch);
+      } else {
+        updateMed(m.id, { pausadoDesde: todayStr() });
+      }
+      renderAddArea();
+    });
+    const encerrarBtn = document.getElementById('encerrarMedBtn');
+    if(encerrarBtn) encerrarBtn.addEventListener('click', ()=>{ confirmingEncerrar = true; renderAddArea(); });
+    const cancelEncerrarBtn = document.getElementById('cancelEncerrarBtn');
+    if(cancelEncerrarBtn) cancelEncerrarBtn.addEventListener('click', ()=>{ confirmingEncerrar = false; renderAddArea(); });
+    const confirmEncerrarBtn = document.getElementById('confirmEncerrarBtn');
+    if(confirmEncerrarBtn) confirmEncerrarBtn.addEventListener('click', ()=>{
+      const hoje = todayStr();
+      const patch = { encerradoEm: hoje, pausadoDesde:'' };
+      if(m.pausadoDesde) patch.pausas = [...(m.pausas||[]), {de:m.pausadoDesde, ate:hoje}];
+      updateMed(m.id, patch);
+      confirmingEncerrar = false;
+      renderAddArea();
+    });
+    syncHeaderDelete();
   }
 
   function askDeleteMed(id){
@@ -2813,6 +2908,7 @@ function openMedManager(onDone, jumpToId, startAdding){
       list = list.filter(x=> x.id!==id);
       meds = list; persistMeds(); renderTimeline();
       if(editingId===id){ adding=false; editingId=null; }
+      if(viewingId===id) viewingId=null;
       render();
     });
   }
@@ -2820,9 +2916,10 @@ function openMedManager(onDone, jumpToId, startAdding){
   function syncHeaderDelete(){
     const slot = document.getElementById('medHeadDelSlot');
     if(!slot) return;
-    if(adding && editingId && !isNewDraft){
+    const delId = adding ? ((editingId && !isNewDraft) ? editingId : null) : viewingId;
+    if(delId){
       slot.innerHTML = `<button class="icon-btn danger" id="btnDelMedHead">${icon('trash',17,'#A8473A')}</button>`;
-      document.getElementById('btnDelMedHead').addEventListener('click', ()=> askDeleteMed(editingId));
+      document.getElementById('btnDelMedHead').addEventListener('click', ()=> askDeleteMed(delId));
     } else {
       slot.innerHTML = '';
     }
@@ -2830,7 +2927,7 @@ function openMedManager(onDone, jumpToId, startAdding){
 
   function syncMedListVisibility(){
     const el = document.getElementById('medList');
-    if(el) el.style.display = adding ? 'none' : '';
+    if(el) el.style.display = (adding||viewingId) ? 'none' : '';
   }
 
   // Se tiver hora/dose digitada mas ainda não comprometida na lista (ex: dose
@@ -2886,42 +2983,23 @@ function openMedManager(onDone, jumpToId, startAdding){
   function renderAddArea(){
     const area = document.getElementById('addArea');
     if(!adding){
-      area.innerHTML = `<button type="button" class="link-btn" id="startAdd" style="color:${CATEGORIES.remedio.hex}; margin-bottom:14px">+ Cadastrar remédio</button>`;
-      document.getElementById('startAdd').addEventListener('click', ()=>{
-        adding=true; editingId=null; confirmingEncerrar=false;
-        draft={name:'', tipo:'continuo', dataInicio:todayStr(), dataFim:'', dose:'', horarios:[], pausadoDesde:'', encerradoEm:''};
-        syncMedListVisibility(); renderAddArea();
-      });
+      if(viewingId){ renderFicha(area); return; }
+      area.innerHTML = '';
       syncHeaderDelete();
       return;
     }
     const isScheduled = draft.tipo==='continuo' || draft.tipo==='pontual';
     area.innerHTML = `<div class="add-form">
       <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px">
-        <button type="button" id="backToList" style="background:none; border:none; padding:0; font-family:inherit; font-size:.82rem; color:var(--ink-muted); cursor:pointer">‹ Remédios</button>
+        <button type="button" id="backToList" style="background:none; border:none; padding:0; font-family:inherit; font-size:.82rem; color:var(--ink-muted); cursor:pointer">‹ Voltar</button>
       </div>
+      <div style="font-size:1rem; font-weight:600; margin-bottom:12px">${(editingId && !isNewDraft) ? 'Editar remédio' : 'Novo remédio'}</div>
       <div class="field"><label>Nome do remédio</label><input id="d_name" autocomplete="off" value="${esc(draft.name)}" placeholder="ex: Omeprazol"/></div>
       <div class="field"><label>Tipo</label><div class="tipo-toggle">
         <button data-tipo="continuo" class="${draft.tipo==='continuo'?'sel':''}">Contínuo</button>
         <button data-tipo="pontual" class="${draft.tipo==='pontual'?'sel':''}">Pontual (início e fim)</button>
         <button data-tipo="sob-demanda" class="${draft.tipo==='sob-demanda'?'sel':''}">Sob demanda</button>
       </div></div>
-      ${(editingId && !isNewDraft && (draft.tipo==='continuo'||draft.tipo==='pontual') && !draft.encerradoEm) ? `
-        <div style="display:flex; gap:8px; margin-bottom:14px">
-          <button type="button" id="togglePauseBtn" style="flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:9px 6px; font-size:.78rem; font-weight:600; border-radius:8px; border:none; background:#F1EEE6; color:var(--ink); cursor:pointer; font-family:inherit">${draft.pausadoDesde? icon('play',13)+' Retomar' : icon('pause',13)+' Pausar'}</button>
-          ${draft.tipo==='continuo'?`<button type="button" id="encerrarMedBtn" style="flex:1; padding:9px 6px; font-size:.78rem; font-weight:600; border-radius:8px; border:none; background:#F1EEE6; color:var(--ink-muted); cursor:pointer; font-family:inherit">Encerrar</button>`:''}
-        </div>
-        ${confirmingEncerrar? `
-          <div style="background:#F1EEE6; border-radius:10px; padding:10px 12px; margin:-6px 0 14px; display:flex; flex-direction:column; gap:8px">
-            <span style="font-size:.82rem; color:var(--ink)">Isso encerra "${esc(draft.name)}" hoje. Pra retomar depois, você cadastra ele de novo. Confirmar?</span>
-            <div style="display:flex; gap:8px">
-              <button type="button" class="btn-secondary" id="cancelEncerrarBtn" style="flex:1">Cancelar</button>
-              <button type="button" style="flex:1; background:var(--ink); color:#fff; border:none; border-radius:10px; padding:11px; font-family:inherit; font-size:.85rem; font-weight:600; cursor:pointer" id="confirmEncerrarBtn">Encerrar</button>
-            </div>
-          </div>
-        ` : ''}
-      ` : ''}
-      ${draft.encerradoEm? `<div class="hint" style="margin:-6px 0 14px">Encerrado em ${fmtDateShort(draft.encerradoEm)}.</div>` : ''}
       ${draft.tipo==='continuo'? `
         <div class="field"><label>Início</label>${dtField('d_inicio','date',draft.dataInicio)}</div>
       ` : ''}
@@ -2945,39 +3023,15 @@ function openMedManager(onDone, jumpToId, startAdding){
       </div>` : ''}
       ${nameConflict()? `<div class="hint" style="color:#B3261E; margin-top:-6px">Já existe um remédio chamado "${esc(draft.name.trim())}".</div>` : ''}
     </div>`;
-    document.getElementById('backToList').addEventListener('click', ()=>{ flushPendingHorario(); syncDraftToList(); adding=false; confirmingEncerrar=false; syncMedListVisibility(); render(); });
+    document.getElementById('backToList').addEventListener('click', ()=>{
+      flushPendingHorario(); syncDraftToList();
+      const wasEditing = editingId && !isNewDraft && list.some(x=>x.id===editingId);
+      viewingId = wasEditing ? editingId : null;
+      adding=false; editingId=null; isNewDraft=false; confirmingEncerrar=false;
+      render();
+    });
     document.getElementById('d_name').addEventListener('input', e=>{ draft.name=e.target.value; syncDraftToList(); refreshInlineOnly(); });
     document.querySelectorAll('[data-tipo]').forEach(b=> b.addEventListener('click', ()=>{ draft.tipo=b.dataset.tipo; syncDraftToList(); renderAddArea(); }));
-    const togglePauseBtn = document.getElementById('togglePauseBtn');
-    if(togglePauseBtn) togglePauseBtn.addEventListener('click', ()=>{
-      if(draft.pausadoDesde){
-        const hoje = todayStr();
-        const dias = daysBetween(draft.pausadoDesde, hoje);
-        if(dias>0){
-          draft.pausas = [...(draft.pausas||[]), {de:draft.pausadoDesde, ate:shiftDateStr(hoje,-1)}];
-          if(draft.tipo==='pontual' && draft.dataFim) draft.dataFim = shiftDateStr(draft.dataFim, dias);
-        }
-        draft.pausadoDesde = '';
-      } else {
-        draft.pausadoDesde = todayStr();
-      }
-      syncDraftToList();
-      meds = list; persistMeds(); renderTimeline();
-      renderAddArea();
-    });
-    const encerrarBtn = document.getElementById('encerrarMedBtn');
-    if(encerrarBtn) encerrarBtn.addEventListener('click', ()=>{ confirmingEncerrar = true; renderAddArea(); });
-    const cancelEncerrarBtn = document.getElementById('cancelEncerrarBtn');
-    if(cancelEncerrarBtn) cancelEncerrarBtn.addEventListener('click', ()=>{ confirmingEncerrar = false; renderAddArea(); });
-    const confirmEncerrarBtn = document.getElementById('confirmEncerrarBtn');
-    if(confirmEncerrarBtn) confirmEncerrarBtn.addEventListener('click', ()=>{
-      draft.encerradoEm = todayStr();
-      draft.pausadoDesde = '';
-      confirmingEncerrar = false;
-      syncDraftToList();
-      meds = list; persistMeds(); renderTimeline();
-      renderAddArea();
-    });
     wireDtField('d_inicio', v=>{ draft.dataInicio=v; syncDraftToList(); });
     wireDtField('d_fim', v=>{ draft.dataFim=v; syncDraftToList(); });
     const doseInput = document.getElementById('d_dose');
@@ -3013,7 +3067,7 @@ function openMedManager(onDone, jumpToId, startAdding){
   function nameConflict(){
     const n = draft.name.trim();
     if(!n) return false;
-    return list.some(m=> normalizeSearch(m.name)===normalizeSearch(n) && m.id!==editingId);
+    return list.some(m=> m.id!==editingId && medEstado(m)!=='encerrado' && normalizeSearch(m.name)===normalizeSearch(n));
   }
 
   function finish(){
