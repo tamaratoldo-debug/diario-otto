@@ -296,6 +296,8 @@ const APP_VERSION = '28/08/2026 16:41';
 
 const genId = ()=> Date.now()+'-'+Math.random().toString(36).slice(2,8);
 const pad = n=> String(n).padStart(2,'0');
+const shiftDateStr = (ds, n)=>{ const [y,m,d]=ds.split('-').map(Number); const x=new Date(y,m-1,d+n); return `${x.getFullYear()}-${pad(x.getMonth()+1)}-${pad(x.getDate())}`; };
+const daysBetween = (a, b)=>{ const [y1,m1,d1]=a.split('-').map(Number), [y2,m2,d2]=b.split('-').map(Number); return Math.round((Date.UTC(y2,m2-1,d2)-Date.UTC(y1,m1-1,d1))/86400000); };
 const todayStr = ()=>{ const d=new Date(); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`; };
 const fmtDate = iso=> new Date(iso).toLocaleDateString('pt-BR',{day:'2-digit',month:'short'}).replace('.','');
 const fmtDay = iso=> new Date(iso).getDate();
@@ -317,6 +319,8 @@ const isMedActiveOnDate = (med, t)=>{
   }
   if(med.dataInicio && t<med.dataInicio) return false;
   if(med.dataFim && t>med.dataFim) return false;
+  if(med.pausadoDesde && t>=med.pausadoDesde) return false;
+  if((med.pausas||[]).some(p=> t>=p.de && t<=p.ate)) return false;
   return true;
 };
 const isMedActiveToday = med=> isMedActiveOnDate(med, todayStr());
@@ -1455,7 +1459,7 @@ function openEntryModal(category, editId){
         const scheduledRowHtml = m=>{
           let tipoLabel;
           if(m.tipo==='continuo' && m.encerradoEm) tipoLabel = `Encerrado em ${fmtDateShort(m.encerradoEm)}`;
-          else if(m.tipo==='continuo' && m.pausadoDesde) tipoLabel = `Pausado desde ${fmtDateShort(m.pausadoDesde)}`;
+          else if((m.tipo==='continuo'||m.tipo==='pontual') && m.pausadoDesde) tipoLabel = `Pausado desde ${fmtDateShort(m.pausadoDesde)}`;
           else tipoLabel = m.tipo==='continuo' ? 'Contínuo' : `Até ${fmtDateShort(m.dataFim)}`;
           const horarios = (m.horarios&&m.horarios.length) ? m.horarios.map(h=> `${h.time||'Sem horário'}${h.dose?' ('+esc(h.dose)+')':''}`).join(', ') : (m.dose?esc(m.dose):'');
           return `<div class="med-pick-btn" style="display:block; width:100%; text-align:left; padding:9px 12px; opacity:${(m.pausadoDesde||m.encerradoEm)?'.4':'.6'}">
@@ -2733,7 +2737,7 @@ function openMedManager(onDone, jumpToId, startAdding){
       editingId = m.id;
       adding = true;
       isNewDraft = false;
-      draft = { name:m.name, tipo:m.tipo, dataInicio:m.dataInicio||todayStr(), dataFim:m.dataFim||'', dose:m.dose||'', horarios:(m.horarios||[]).map(h=>({...h})), pausadoDesde:m.pausadoDesde||'', encerradoEm:m.encerradoEm||'' };
+      draft = { name:m.name, tipo:m.tipo, dataInicio:m.dataInicio||todayStr(), dataFim:m.dataFim||'', dose:m.dose||'', horarios:(m.horarios||[]).map(h=>({...h})), pausadoDesde:m.pausadoDesde||'', pausas:(m.pausas||[]).map(p=>({...p})), encerradoEm:m.encerradoEm||'' };
     }
   } else if(startAdding){
     adding = true;
@@ -2744,6 +2748,7 @@ function openMedManager(onDone, jumpToId, startAdding){
     const horarios = (m.horarios&&m.horarios.length) ? m.horarios.map(h=> `${h.time||'Sem horário'}${h.dose?' ('+esc(h.dose)+')':''}`).join(', ') : (m.dose ? esc(m.dose) : '');
     if(m.tipo==='continuo' && m.encerradoEm) return `Contínuo · Encerrado em ${fmtDateShort(m.encerradoEm)}`;
     if(m.tipo==='continuo' && m.pausadoDesde) return `Contínuo · Pausado desde ${fmtDateShort(m.pausadoDesde)}${horarios?' · '+horarios:''}`;
+    if(m.tipo==='pontual' && m.pausadoDesde) return `Pontual · Pausado desde ${fmtDateShort(m.pausadoDesde)}${horarios?' · '+horarios:''}`;
     return `${m.tipo==='continuo'?'Contínuo':`Pontual · ${fmtDateShort(m.dataInicio)} a ${fmtDateShort(m.dataFim)}`}${horarios?' · '+horarios:''}`;
   }
 
@@ -2780,7 +2785,7 @@ function openMedManager(onDone, jumpToId, startAdding){
       adding = true;
       isNewDraft = false;
       confirmingEncerrar = false;
-      draft = { name:m.name, tipo:m.tipo, dataInicio:m.dataInicio||todayStr(), dataFim:m.dataFim||'', dose:m.dose||'', horarios:(m.horarios||[]).map(h=>({...h})), pausadoDesde:m.pausadoDesde||'', encerradoEm:m.encerradoEm||'' };
+      draft = { name:m.name, tipo:m.tipo, dataInicio:m.dataInicio||todayStr(), dataFim:m.dataFim||'', dose:m.dose||'', horarios:(m.horarios||[]).map(h=>({...h})), pausadoDesde:m.pausadoDesde||'', pausas:(m.pausas||[]).map(p=>({...p})), encerradoEm:m.encerradoEm||'' };
       syncMedListVisibility();
       renderAddArea();
       document.getElementById('addArea').scrollIntoView({behavior:'smooth', block:'center'});
@@ -2870,7 +2875,8 @@ function openMedManager(onDone, jumpToId, startAdding){
       dataFim: draft.tipo==='pontual'?draft.dataFim:'',
       dose: draft.tipo==='sob-demanda' ? draft.dose.trim() : '',
       horarios: (draft.tipo==='continuo'||draft.tipo==='pontual') ? draft.horarios.map(h=>({...h})) : [],
-      pausadoDesde: draft.tipo==='continuo' ? (draft.pausadoDesde||'') : '',
+      pausadoDesde: (draft.tipo==='continuo'||draft.tipo==='pontual') ? (draft.pausadoDesde||'') : '',
+      pausas: draft.tipo==='pontual' ? (draft.pausas||[]).map(p=>({...p})) : [],
       encerradoEm: draft.encerradoEm||''
     };
     list = list.map(m=> m.id===editingId ? { ...m, ...payload } : m);
@@ -2899,10 +2905,10 @@ function openMedManager(onDone, jumpToId, startAdding){
         <button data-tipo="pontual" class="${draft.tipo==='pontual'?'sel':''}">Pontual (início e fim)</button>
         <button data-tipo="sob-demanda" class="${draft.tipo==='sob-demanda'?'sel':''}">Sob demanda</button>
       </div></div>
-      ${(editingId && !isNewDraft && draft.tipo==='continuo' && !draft.encerradoEm) ? `
+      ${(editingId && !isNewDraft && (draft.tipo==='continuo'||draft.tipo==='pontual') && !draft.encerradoEm) ? `
         <div style="display:flex; gap:8px; margin-bottom:14px">
           <button type="button" id="togglePauseBtn" style="flex:1; display:flex; align-items:center; justify-content:center; gap:6px; padding:9px 6px; font-size:.78rem; font-weight:600; border-radius:8px; border:none; background:#F1EEE6; color:var(--ink); cursor:pointer; font-family:inherit">${draft.pausadoDesde? icon('play',13)+' Retomar' : icon('pause',13)+' Pausar'}</button>
-          <button type="button" id="encerrarMedBtn" style="flex:1; padding:9px 6px; font-size:.78rem; font-weight:600; border-radius:8px; border:none; background:#F1EEE6; color:var(--ink-muted); cursor:pointer; font-family:inherit">Encerrar</button>
+          ${draft.tipo==='continuo'?`<button type="button" id="encerrarMedBtn" style="flex:1; padding:9px 6px; font-size:.78rem; font-weight:600; border-radius:8px; border:none; background:#F1EEE6; color:var(--ink-muted); cursor:pointer; font-family:inherit">Encerrar</button>`:''}
         </div>
         ${confirmingEncerrar? `
           <div style="background:#F1EEE6; border-radius:10px; padding:10px 12px; margin:-6px 0 14px; display:flex; flex-direction:column; gap:8px">
@@ -2943,7 +2949,17 @@ function openMedManager(onDone, jumpToId, startAdding){
     document.querySelectorAll('[data-tipo]').forEach(b=> b.addEventListener('click', ()=>{ draft.tipo=b.dataset.tipo; syncDraftToList(); renderAddArea(); }));
     const togglePauseBtn = document.getElementById('togglePauseBtn');
     if(togglePauseBtn) togglePauseBtn.addEventListener('click', ()=>{
-      draft.pausadoDesde = draft.pausadoDesde ? '' : todayStr();
+      if(draft.pausadoDesde){
+        const hoje = todayStr();
+        const dias = daysBetween(draft.pausadoDesde, hoje);
+        if(draft.tipo==='pontual' && dias>0){
+          draft.pausas = [...(draft.pausas||[]), {de:draft.pausadoDesde, ate:shiftDateStr(hoje,-1)}];
+          if(draft.dataFim) draft.dataFim = shiftDateStr(draft.dataFim, dias);
+        }
+        draft.pausadoDesde = '';
+      } else {
+        draft.pausadoDesde = todayStr();
+      }
       syncDraftToList();
       meds = list; persistMeds(); renderTimeline();
       renderAddArea();
