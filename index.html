@@ -1991,6 +1991,7 @@ function openCrecheModal(editingLanc){
   function recalcHotelValor(){
     const servico = servicoOf('hotel');
     if(!servico) return;
+    if(form.outroLugar) return;
     const dias = diffDias(form.data, form.dataSaida);
     if(dias>0) form.valor = fmtValorBR(dias*servico.valor);
   }
@@ -1999,15 +2000,17 @@ function openCrecheModal(editingLanc){
     const servico = servicoOf(selectedSvc);
     const isOutro = selectedSvc==='outro' || !servico;
     if(lanc){
-      form = { nome: lanc.servicoNome, valor: fmtValorBR(lanc.valor), data: lanc.data, dataSaida: lanc.dataSaida||'', obs: lanc.obs||'' };
+      form = { nome: lanc.servicoNome, valor: fmtValorBR(lanc.valor), data: lanc.data, dataSaida: lanc.dataSaida||'', obs: lanc.obs||'', outroLugar: !!lanc.local, local: lanc.local||'' };
     } else {
-      form = { nome: isOutro?'':servico.nome, valor: isOutro?'':fmtValorBR(servico.valor), data: todayStr(), dataSaida:'', obs:'' };
+      const prev = form;
+      form = { nome: isOutro?'':servico.nome, valor: isOutro?'':fmtValorBR(servico.valor), data: todayStr(), dataSaida:'', obs:'', outroLugar: prev?prev.outroLugar:false, local: prev?prev.local:'' };
+      if(form.outroLugar) form.valor = '';
       if(selectedSvc==='hotel') recalcHotelValor();
     }
   }
   initForm();
 
-  function canSave(){ return !!form && form.nome.trim()!=='' && form.data!==''; }
+  function canSave(){ return !!form && form.nome.trim()!=='' && form.data!=='' && (!form.outroLugar || form.local.trim()!==''); }
 
   function selectorHtml(){
     const items = crecheServicos.map(s=>({id:s.id, nome:s.nome})).concat([{id:'outro', nome:'Outro'}]);
@@ -2023,6 +2026,8 @@ function openCrecheModal(editingLanc){
     let h = '';
     if(fechado) h += `<div class="hint" style="margin-bottom:10px">Este mês já está fechado. Reabra em Gerenciar pra editar.</div>`;
     if(isOutro) h += `<div class="field"><label>Serviço</label><input id="f_nome" value="${esc(form.nome)}" ${fechado?'disabled':''}/></div>`;
+    h += `<div class="field"${fechado?' style="pointer-events:none; opacity:.6"':''}><button type="button" class="pick-btn ${form.outroLugar?'sel':''}" id="f_outroLugar" style="${form.outroLugar?`background:${cat.hex}`:''}">Outro lugar</button>
+      ${form.outroLugar? `<input id="f_local" value="${esc(form.local)}" placeholder="Nome do lugar" style="margin-top:8px" ${fechado?'disabled':''}/>` : ''}</div>`;
     h += `<div class="field"${fechado?' style="pointer-events:none; opacity:.6"':''}><label>${isHotel?'Período':'Data'}</label>`;
     h += isHotel
       ? `<div class="row2"><div style="flex:1">${dtField('f_data','date',form.data)}</div><div style="flex:1">${dtField('f_saida','date',form.dataSaida,'Saída')}</div></div>`
@@ -2072,6 +2077,19 @@ function openCrecheModal(editingLanc){
     }
     const nomeEl = document.getElementById('f_nome');
     if(nomeEl) nomeEl.addEventListener('input', ()=>{ form.nome=nomeEl.value; syncSave(); });
+    const outroLugarBtn = document.getElementById('f_outroLugar');
+    if(outroLugarBtn) outroLugarBtn.addEventListener('click', ()=>{
+      form.outroLugar = !form.outroLugar;
+      if(!lanc){
+        const servico = servicoOf(selectedSvc);
+        if(form.outroLugar) form.valor = '';
+        else if(servico){ form.valor = fmtValorBR(servico.valor); if(selectedSvc==='hotel') recalcHotelValor(); }
+      }
+      render();
+      if(form.outroLugar){ const le=document.getElementById('f_local'); if(le && !form.local) le.focus(); }
+    });
+    const localEl = document.getElementById('f_local');
+    if(localEl) localEl.addEventListener('input', ()=>{ form.local=localEl.value; syncSave(); });
     if(document.getElementById('f_data')) wireDtField('f_data', v=>{
       form.data=v;
       if(selectedSvc==='hotel'){ recalcHotelValor(); const ve=document.getElementById('f_valor'); if(ve) ve.value=form.valor; }
@@ -2105,15 +2123,16 @@ function openCrecheModal(editingLanc){
       lanc.data = form.data;
       lanc.dataSaida = selectedSvc==='hotel' ? form.dataSaida : '';
       lanc.obs = form.obs.trim();
+      lanc.local = form.outroLugar ? form.local.trim() : '';
       persistCrecheLancamentos();
       const entry = entries.find(e=> e.id===lanc.entryId);
-      if(entry){ entry.title = form.nome; entry.date = new Date(form.data+'T'+ (entry.date? new Date(entry.date).toTimeString().slice(0,8) : '12:00:00')).toISOString(); persistEntries(); }
+      if(entry){ entry.title = crecheTitulo(lanc); entry.date = new Date(form.data+'T'+ (entry.date? new Date(entry.date).toTimeString().slice(0,8) : '12:00:00')).toISOString(); persistEntries(); }
       closeModal(); renderAll();
     } else {
       const now = new Date();
       const dateIso = new Date(form.data+'T'+now.toTimeString().slice(0,8)).toISOString();
-      const newLanc = { id:genId(), servicoId:selectedSvc, servicoNome:form.nome, valor:valorNum, data:form.data, dataSaida: selectedSvc==='hotel'?form.dataSaida:'', obs:form.obs.trim(), entryId:null, createdAt:Date.now() };
-      const newEntry = { id:genId(), category:'creche', crecheId:newLanc.id, title:form.nome, note:'', date:dateIso, createdAt:Date.now() };
+      const newLanc = { id:genId(), servicoId:selectedSvc, servicoNome:form.nome, valor:valorNum, data:form.data, dataSaida: selectedSvc==='hotel'?form.dataSaida:'', obs:form.obs.trim(), local: form.outroLugar ? form.local.trim() : '', entryId:null, createdAt:Date.now() };
+      const newEntry = { id:genId(), category:'creche', crecheId:newLanc.id, title:crecheTitulo(newLanc), note:'', date:dateIso, createdAt:Date.now() };
       newLanc.entryId = newEntry.id;
       crecheLancamentos.push(newLanc);
       entries.push(newEntry);
@@ -2128,6 +2147,7 @@ function openCrecheModal(editingLanc){
 // Parte de um lançamento que cabe num mês. Hospedagem que atravessa a virada
 // do mês é dividida pelas noites de cada mês (a creche cobra assim); o resto
 // cai inteiro no mês da data. Retorna null se nada cai no mês.
+function crecheTitulo(l){ return l.local ? `${l.servicoNome} · ${l.local}` : l.servicoNome; }
 function crecheParteDoMes(l, monthKey){
   const noites = l.dataSaida ? diffDias(l.data, l.dataSaida) : 0;
   if(noites < 1) return l.data.slice(0,7)===monthKey ? {valor:l.valor, dias:0, total:0, dataGrupo:l.data} : null;
@@ -2149,11 +2169,11 @@ function openCrecheManager(){
   let monthKey = todayStr().slice(0,7);
   let copiedFeedback = false;
 
-  function lancamentosDoMes(){
-    return crecheLancamentos.map(l=>{ const p = crecheParteDoMes(l, monthKey); return p ? Object.assign({}, l, {valorMes:p.valor, diasMes:p.dias, diasTotal:p.total, dataGrupo:p.dataGrupo}) : null; })
+  function lancamentosDoMes(outros){
+    return crecheLancamentos.filter(l=> outros ? !!l.local : !l.local).map(l=>{ const p = crecheParteDoMes(l, monthKey); return p ? Object.assign({}, l, {valorMes:p.valor, diasMes:p.dias, diasTotal:p.total, dataGrupo:p.dataGrupo}) : null; })
       .filter(Boolean).sort((a,b)=> a.dataGrupo.localeCompare(b.dataGrupo));
   }
-  function totalDoMes(){ return Math.round(lancamentosDoMes().reduce((s,l)=> s+l.valorMes, 0)*100)/100; }
+  function totalDoMes(outros){ return Math.round(lancamentosDoMes(outros).reduce((s,l)=> s+l.valorMes, 0)*100)/100; }
   function diariasTxt(l){ return l.diasMes ? `${l.diasMes} de ${l.diasTotal} diária${l.diasTotal>1?'s':''}` : ''; }
   function fechado(){ return !!crecheFechados[monthKey]; }
   function monthLabel(){ const [y,m] = monthKey.split('-').map(Number); return fmtMonthYear(new Date(y, m-1, 1)); }
@@ -2174,7 +2194,7 @@ function openCrecheManager(){
   function itemHtml(l){
     const periodo = l.dataSaida ? [`${fmtDDMM(l.data)} a ${fmtDDMM(l.dataSaida)}`, diariasTxt(l)].filter(Boolean).join(' · ') : '';
     const valorHtml = l.valor ? `R$ ${fmtValorBR(l.valorMes)}` : `<span class="badge" style="background:${cat.bgHex}; color:${cat.hex}">sem valor</span>`;
-    return `<div style="flex:1; min-width:0; cursor:pointer" data-open="${l.id}"><div class="name">${esc(l.servicoNome)}${l.obs?' · '+esc(l.obs):''}</div>${periodo?`<div class="sub">${periodo}</div>`:''}</div>
+    return `<div style="flex:1; min-width:0; cursor:pointer" data-open="${l.id}"><div class="name">${esc(crecheTitulo(l))}${l.obs?' · '+esc(l.obs):''}</div>${periodo?`<div class="sub">${periodo}</div>`:''}</div>
       <div style="font-weight:600; font-size:.85rem; flex-shrink:0; margin-left:10px">${valorHtml}</div>
       <button class="del-btn" data-del="${l.id}">${icon('trash',14,'var(--ink-muted)')}</button>`;
   }
@@ -2206,6 +2226,7 @@ function openCrecheManager(){
 
   function render(){
     const list = lancamentosDoMes();
+    const outros = lancamentosDoMes(true);
     const fech = fechado();
     host.innerHTML = `<div class="overlay" id="ovCrMgr">
       <div class="sheet">
@@ -2228,6 +2249,8 @@ function openCrecheManager(){
             <button class="btn-secondary" id="btnCopiarResumo" style="flex:1">${copiedFeedback?'Copiado!':'Copiar resumo'}</button>
             <button class="${fech?'btn-secondary':'btn-primary'}" id="btnToggleFechado" style="flex:1">${fech?'Reabrir mês':'Fechar mês'}</button>
           </div>
+          ${outros.length? `<div style="display:flex; align-items:baseline; justify-content:space-between; margin:22px 0 10px"><div class="month-label" style="margin:0">Outros lugares</div><div style="font-weight:600; font-size:.85rem">R$ ${fmtValorBR(totalDoMes(true))}</div></div>
+          ${groupByDate(outros).map(groupCardHtml).join('')}` : ''}
           <div class="month-label" style="margin:22px 0 10px">Preços padrão</div>
           ${precosHtml()}
         </div>
