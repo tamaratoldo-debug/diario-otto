@@ -92,6 +92,7 @@
   .day-squares-row::-webkit-scrollbar{display:none}
   .day-square{flex-shrink:0; width:46px; display:flex; flex-direction:column; align-items:center; gap:3px; background:#fff; border:1px solid #EFEBE1; border-radius:12px; padding:8px 4px 7px; font-family:inherit; cursor:pointer; position:relative}
   .day-square .ds-bar{width:16px; height:2.5px; border-radius:2px; background:var(--c-intercorrencia); margin-top:-1px}
+  .day-square .ds-dot{position:absolute; top:5px; right:5px; width:7px; height:7px; border-radius:50%}
   .day-square.active{background:var(--ink); border-color:var(--ink)}
   .day-square .ds-n{font-weight:700; font-size:1.05rem; line-height:1; color:var(--ink)}
   .day-square.active .ds-n{color:#fff}
@@ -106,6 +107,15 @@
   .entry-row{width:100%; text-align:left; background:none; border:none; padding:10px 0; font-family:inherit; cursor:pointer; border-bottom:1px solid #F1EEE6; color:var(--ink)}
   .entry-row:last-child{border-bottom:none; padding-bottom:0}
   .entry-row:first-child{padding-top:0}
+  .entry-row:has(+ .dia-row){border-bottom:none; padding-bottom:0}
+  .dia-row{margin-top:10px; padding-top:10px; border-top:1px solid #F1EEE6}
+  .dia-pills{display:flex; align-items:center; gap:6px}
+  .dia-pill{flex:1; padding:6px 0; border-radius:999px; border:1px solid #E5E0D4; background:#fff; font-size:.72rem; font-weight:600; color:var(--ink-muted); font-family:inherit; display:flex; align-items:center; justify-content:center; gap:5px; cursor:pointer}
+  .dia-pill i{width:7px; height:7px; border-radius:50%; background:var(--c)}
+  .dia-pill.sel{background:var(--c); border-color:var(--c); color:#fff}
+  .dia-pill.sel i{background:#fff}
+  .dia-obs-btn{width:30px; height:30px; border-radius:999px; border:none; background:#F1EEE6; display:flex; align-items:center; justify-content:center; flex-shrink:0; cursor:pointer}
+  .dia-obs-text{display:block; width:100%; text-align:left; background:none; border:none; padding:8px 0 0; font-size:.75rem; color:var(--ink); line-height:1.35; font-family:inherit; white-space:pre-wrap; cursor:pointer}
   .entry-row.entry-hit{background:#FBF1EE; border-radius:10px; padding-left:8px; padding-right:8px; margin:0 -8px; width:calc(100% + 16px); border-bottom-color:transparent}
   .entry-row.entry-hit:first-child{padding-top:10px}
   .entry-top{display:flex; align-items:center; justify-content:space-between; gap:8px}
@@ -453,6 +463,10 @@ if(!crecheServicos){
 }
 let crecheLancamentos = store.get('otto:creche-lancamentos', []);
 let crecheFechados = store.get('otto:creche-fechados', {});
+// Nota geral do dia + observação, por data local: {'2026-12-07': {nota:'bem', obs:'...'}}
+let dayNotes = store.get('otto:day-notes', {}) || {};
+const NOTAS_DIA = [['ruim','Ruim','#D64545'],['ok','Ok','#E9B23A'],['bem','Bem','#4CAF6E']];
+const notaDiaInfo = k=> NOTAS_DIA.find(n=> n[0]===k) || null;
 // Migração: remédios antigos tinham 1 horário só (campo "horario"). Agora tem
 // uma lista de horários ("horarios"), e existe um terceiro tipo "sob-demanda"
 // (remédio salvo mas sem horário fixo, tipo "dou se precisar").
@@ -546,6 +560,13 @@ function persistMeds(){ return writeStore('otto:meds', meds); }
 function persistCrecheServicos(){ return writeStore('otto:creche-servicos', crecheServicos); }
 function persistCrecheLancamentos(){ return writeStore('otto:creche-lancamentos', crecheLancamentos); }
 function persistCrecheFechados(){ return writeStore('otto:creche-fechados', crecheFechados); }
+function persistDayNotes(){ return writeStore('otto:day-notes', dayNotes); }
+function setDayNote(ds, patch){
+  const cur = Object.assign({nota:'', obs:''}, dayNotes[ds]||{}, patch);
+  if(!cur.nota && !cur.obs.trim()) delete dayNotes[ds];
+  else dayNotes[ds] = {nota:cur.nota||'', obs:cur.obs.trim()};
+  persistDayNotes();
+}
 function persistChips(k){ return writeStore('otto:'+k+'-chips', chips[k]); }
 function persistSettings(){ return writeStore('otto:settings', settings); }
 function writeStore(key, value){
@@ -1101,6 +1122,56 @@ function expandCrecheSpans(list){
   return out;
 }
 
+function diaPillsHtml(ds, nota, attr){
+  return NOTAS_DIA.map(([k,label,hex])=>
+    `<button class="dia-pill${nota===k?' sel':''}" style="--c:${hex}" ${attr}="${k}" data-dia="${ds}"><i></i>${label}</button>`).join('');
+}
+function diaRowHtml(ds, note){
+  const nota = note ? note.nota : '', obs = note ? note.obs : '';
+  return `<div class="dia-row">
+    <div class="dia-pills">${diaPillsHtml(ds, nota, 'data-dia-nota')}<button class="dia-obs-btn" data-dia-obs="${ds}">${icon('pencil',14,'var(--ink-muted)')}</button></div>
+    ${obs?`<button class="dia-obs-text" data-dia-obs="${ds}">${esc(obs)}</button>`:''}
+  </div>`;
+}
+function openDiaNote(ds){
+  const host = document.getElementById('modalHost');
+  const cur = dayNotes[ds] || {};
+  let nota = cur.nota || '', obs = cur.obs || '';
+  host.innerHTML = `<div class="overlay" id="ovDia">
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="sheet-title"><span>Dia ${fmtDateShort(ds)}</span></div>
+        <button class="icon-btn" id="closeDia">${icon('x',18)}</button>
+      </div>
+      <div class="sheet-body">
+        <div class="field"><div class="dia-pills" id="diaPills">${diaPillsHtml(ds, nota, 'data-dia-pick')}</div></div>
+        <div class="field"><label>Observação</label><textarea id="diaObs" rows="4">${esc(obs)}</textarea></div>
+      </div>
+      <div class="sheet-foot">
+        <button class="btn-secondary" id="diaCancel">Cancelar</button>
+        <button class="btn-primary" id="diaSave">Salvar</button>
+      </div>
+    </div>
+  </div>`;
+  document.getElementById('ovDia').addEventListener('click', e=>{ if(e.target.id==='ovDia') closeModal(); });
+  document.getElementById('closeDia').addEventListener('click', closeModal);
+  document.getElementById('diaCancel').addEventListener('click', closeModal);
+  const pills = document.getElementById('diaPills');
+  pills.addEventListener('click', e=>{
+    const b = e.target.closest('[data-dia-pick]'); if(!b) return;
+    nota = nota===b.dataset.diaPick ? '' : b.dataset.diaPick;
+    pills.innerHTML = diaPillsHtml(ds, nota, 'data-dia-pick');
+  });
+  document.getElementById('diaObs').addEventListener('input', e=>{ obs = e.target.value; });
+  document.getElementById('diaSave').addEventListener('click', ()=>{
+    const y = window.scrollY;
+    setDayNote(ds, {nota, obs});
+    closeModal();
+    renderTimeline();
+    window.scrollTo(0, y);
+  });
+}
+
 function renderTimeline(){
   let list = entries.slice();
   if(filter!=='todos') list = list.filter(e=>e.category===filter);
@@ -1212,8 +1283,12 @@ function renderTimeline(){
       const weekday = fmtWeekdayShort(refDate);
       const isExpanded = (isSearching || filter!=='todos') ? true : expandedDays.has(day.key);
       const hasIntercorrencia = entries.some(e=> e.category==='intercorrencia' && new Date(e.date).toDateString()===day.key);
+      const dayDs = toLocalDateStr(new Date(day.key));
+      const dNote = dayNotes[dayDs] || null;
+      const dNota = dNote ? notaDiaInfo(dNote.nota) : null;
 
       squaresHtml += `<button class="day-square${isExpanded?' active':''}" data-daysquare="${esc(day.key)}">
+        ${dNota?`<span class="ds-dot" style="background:${dNota[2]}"></span>`:''}
         <div class="ds-n">${dayNum}</div>
         ${hasIntercorrencia?'<span class="ds-bar"></span>':''}
         <div class="ds-w">${weekday}</div>
@@ -1242,6 +1317,7 @@ function renderTimeline(){
         cardsHtml += pendingHtml;
         cardsHtml += day.items.slice().sort(byTime).map(entryRowHtml).join('');
       }
+      if(filter==='todos' && !isSearching) cardsHtml += diaRowHtml(dayDs, dNote);
       cardsHtml += `</div></div>`;
     }
     if(squaresHtml){
@@ -1280,6 +1356,14 @@ function renderTimeline(){
       })();
     }
   }));
+  host.querySelectorAll('[data-dia-nota]').forEach(b=> b.addEventListener('click', ()=>{
+    const ds = b.dataset.dia, k = b.dataset.diaNota, y = window.scrollY;
+    const cur = (dayNotes[ds]||{}).nota;
+    setDayNote(ds, {nota: cur===k ? '' : k});
+    renderTimeline();
+    window.scrollTo(0, y);
+  }));
+  host.querySelectorAll('[data-dia-obs]').forEach(b=> b.addEventListener('click', ()=> openDiaNote(b.dataset.diaObs)));
   const medsToggle = document.getElementById('medsSummaryToggle');
   if(medsToggle) medsToggle.addEventListener('click', ()=>{ medsExpanded = !medsExpanded; renderTimeline(); });
   host.querySelectorAll('[data-fullday]').forEach(b=> b.addEventListener('click', ()=>{
@@ -2504,7 +2588,11 @@ function openReport(){
           return `${e.noTime?'Sem horário':fmtTime(e.date)} — ${catLabel}: ${esc(e.title)}${extra?` (${esc(extra)})`:''}${e.note?` — ${esc(e.note)}`:''}`;
         }).join('<br/>');
 
-      let rows = `<div class="rep-day-row"><div class="rep-day-label">Remédios</div><div class="rep-day-val">${remedios.length?esc(remedios.join(', ')):'—'}</div></div>`;
+      const dn = dayNotes[ds];
+      const dnInfo = dn ? notaDiaInfo(dn.nota) : null;
+      const dnTxt = dn ? [dnInfo ? dnInfo[1] : '', dn.obs ? esc(dn.obs) : ''].filter(Boolean).join('. ') : '';
+      let rows = dnTxt ? `<div class="rep-day-row"><div class="rep-day-label">Como estava</div><div class="rep-day-val">${dnTxt}</div></div>` : '';
+      rows += `<div class="rep-day-row"><div class="rep-day-label">Remédios</div><div class="rep-day-val">${remedios.length?esc(remedios.join(', ')):'—'}</div></div>`;
       if(naoAdmin.length) rows += `<div class="rep-day-row"><div class="rep-day-label">Não administrados</div><div class="rep-day-val">${esc(naoAdmin.join(', '))}</div></div>`;
       rows += `<div class="rep-day-row"><div class="rep-day-label">Alimentação</div><div class="rep-day-val">${alimentacao||'Sem registro'}</div></div>`;
       if(interc) rows += `<div class="rep-day-row"><div class="rep-day-label">Intercorrência</div><div class="rep-day-val">${interc}</div></div>`;
@@ -3143,7 +3231,7 @@ const FIREBASE_SDK = [
 
 const Sync = (function(){
   const COLL = { 'otto:entries':'entries', 'otto:creche-lancamentos':'creche' };
-  const KV = ['otto:foods','otto:meds','otto:settings','otto:creche-servicos','otto:creche-fechados','otto:skipped-slots',
+  const KV = ['otto:foods','otto:meds','otto:settings','otto:creche-servicos','otto:creche-fechados','otto:skipped-slots','otto:day-notes',
     'otto:intercorrencia-chips','otto:consulta-chips','otto:clinica-chips','otto:procedimento-chips',
     'otto:quantidade-chips','otto:profissional-chips','otto:observacao-chips'];
   const P_KEY = 'otto:sync-pending', S_KEY = 'otto:sync-synced', L_KEY = 'otto:sync-last', Z_KEY = 'otto:sync-photo-sizes';
